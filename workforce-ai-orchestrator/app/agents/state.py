@@ -1,0 +1,23 @@
+from operator import add
+from typing import Annotated, TypedDict, Any
+
+class WorkflowState(TypedDict, total=False):
+    workflow_id: str
+    employee_id: str
+    email: str
+    full_name: str
+    event_type: str
+    effective_at: str
+    department: str
+    job_title: str
+    approval_granted: bool
+    approver_id: str | None
+    discovered_resources: list[dict[str, Any]]
+    proposed_actions: list[dict[str, Any]]
+    risk_findings: list[str]
+    risk_level: str
+    llm_advisory: str
+    execution_results: list[dict[str, Any]]
+    audit_events: list[dict[str, Any]]
+    messages: Annotated[list[str], add]
+    status: str
