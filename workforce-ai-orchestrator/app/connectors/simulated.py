@@ -1,5 +1,6 @@
 from app.connectors.base import BaseConnector
 
+
 class SimulatedConnector(BaseConnector):
     def __init__(self, provider: str):
         self.provider = provider

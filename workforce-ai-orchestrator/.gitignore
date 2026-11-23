@@ -9,3 +9,6 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+
+# Local backups from the SQLite-to-PostgreSQL migration.
+backups/

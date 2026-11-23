@@ -1,9 +1,17 @@
-from langgraph.graph import StateGraph, START, END
-from app.agents.state import WorkflowState
+from langgraph.graph import END, START, StateGraph
+
 from app.agents.nodes import (
-    discovery_node, planning_node, risk_node, approval_node,
-    execution_node, verification_node, audit_node, llm_advisor_node
+    approval_node,
+    audit_node,
+    discovery_node,
+    execution_node,
+    llm_advisor_node,
+    planning_node,
+    risk_node,
+    verification_node,
 )
+from app.agents.state import WorkflowState
+
 
 def route_after_approval(state: WorkflowState) -> str:
     return "execute" if state.get("status") == "APPROVED" else "audit"

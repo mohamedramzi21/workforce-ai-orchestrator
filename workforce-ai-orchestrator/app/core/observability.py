@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+import os
+from datetime import UTC, datetime
 from typing import Any
 
 
@@ -17,7 +18,7 @@ def configure_logging() -> None:
 
     handler = logging.StreamHandler()
     handler.setFormatter(logging.Formatter("%(message)s"))
-    setattr(handler, "_wao_json_handler", True)
+    handler.__dict__["_wao_json_handler"] = True
     app_logger.addHandler(handler)
 
 
@@ -30,7 +31,7 @@ def log_event(
 ) -> None:
     """Write a compact JSON event without logging prompts or employee data."""
     payload = {
-        "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        "timestamp": datetime.now(UTC).isoformat(timespec="milliseconds"),
         "event": event,
         **fields,
     }
@@ -38,3 +39,43 @@ def log_event(
         level,
         json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str),
     )
+
+
+def configure_langsmith_tracing(settings: Any) -> bool:
+    """Enable LangSmith only when configured, while hiding trace payloads by default."""
+    logger = logging.getLogger("app.observability")
+    api_key = (settings.langsmith_api_key or "").strip()
+
+    if not settings.langsmith_tracing:
+        os.environ["LANGSMITH_TRACING"] = "false"
+        log_event(logger, "langsmith.tracing.disabled", reason="disabled_by_configuration")
+        return False
+
+    if not api_key:
+        os.environ["LANGSMITH_TRACING"] = "false"
+        log_event(
+            logger,
+            "langsmith.tracing.disabled",
+            level=logging.WARNING,
+            reason="missing_api_key",
+        )
+        return False
+
+    os.environ["LANGSMITH_TRACING"] = "true"
+    os.environ["LANGSMITH_API_KEY"] = api_key
+    os.environ["LANGSMITH_PROJECT"] = settings.langsmith_project
+    os.environ["LANGSMITH_ENDPOINT"] = settings.langsmith_endpoint
+    # Chat traces can contain employment records. Keep payload masking mandatory.
+    os.environ["LANGSMITH_HIDE_INPUTS"] = "true"
+    os.environ["LANGSMITH_HIDE_OUTPUTS"] = "true"
+    if settings.langsmith_workspace_id:
+        os.environ["LANGSMITH_WORKSPACE_ID"] = settings.langsmith_workspace_id
+
+    log_event(
+        logger,
+        "langsmith.tracing.enabled",
+        project=settings.langsmith_project,
+        hide_inputs=True,
+        hide_outputs=True,
+    )
+    return True

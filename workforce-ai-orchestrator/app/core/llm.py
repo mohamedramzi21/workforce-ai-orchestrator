@@ -1,5 +1,7 @@
 
 from langchain_core.language_models.chat_models import BaseChatModel
+from pydantic import SecretStr
+
 from app.core.config import settings
 
 
@@ -30,7 +32,7 @@ def get_chat_model(provider: str | None = None) -> BaseChatModel:
 
     return ChatOpenAI(
         model=settings.deepseek_model,
-        api_key=settings.deepseek_api_key,
+        api_key=SecretStr(settings.deepseek_api_key),
         base_url="https://api.deepseek.com",
         temperature=0,
     )

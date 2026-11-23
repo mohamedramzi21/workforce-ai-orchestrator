@@ -1,0 +1,19 @@
+import { useEffect,useState } from "react";
+import { createLicenseReviewWorkflows,fetchRenewals,fetchSpendSummary,fetchUnusedLicenses } from "../api";
+import type { Renewal,SpendSummary,UnusedLicense } from "../types";
+export default function RenewalsPage(){
+ const [days,setDays]=useState(30),[renewals,setRenewals]=useState<Renewal[]>([]),[unused,setUnused]=useState<UnusedLicense[]>([]);
+ const [spend,setSpend]=useState<SpendSummary|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState<string|null>(null);
+ const [reviewCount,setReviewCount]=useState<number|null>(null),[reviewing,setReviewing]=useState(false);
+ useEffect(()=>{let active=true;setLoading(true);setError(null);Promise.all([fetchRenewals(days),fetchUnusedLicenses(90),fetchSpendSummary()])
+ .then(([r,u,s])=>{if(active){setRenewals(r);setUnused(u);setSpend(s);}}).catch(e=>{if(active)setError(e instanceof Error?e.message:"Impossible de charger les échéances.");})
+ .finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[days]);
+ const savings=unused.reduce((sum,x)=>sum+Number(x.potential_savings),0),currency=unused[0]?.currency??"USD";
+ async function createReviews(){setReviewing(true);setError(null);try{const result=await createLicenseReviewWorkflows(90);setReviewCount(result.length);}catch(e){setError(e instanceof Error?e.message:"Impossible de cr?er les workflows de revue.");}finally{setReviewing(false);}}
+ return <div className="page"><header className="page-header"><div><h1>Renouvellements et coûts</h1><p className="muted">Préavis, licences inutilisées et dépenses SaaS.</p></div><label>Horizon<select value={days} onChange={e=>setDays(Number(e.target.value))}><option value={30}>30 jours</option><option value={60}>60 jours</option><option value={90}>90 jours</option></select></label></header>
+ {error&&<p className="error" role="alert">{error}</p>}{loading?<section className="card"><p role="status">Chargement des échéances…</p></section>:<>
+ <section className="metric-grid"><article className="card metric"><span>Renouvellements à surveiller</span><strong>{renewals.length}</strong></article><article className="card metric"><span>Licences inactives (&gt; 90 jours)</span><strong>{unused.length}</strong></article><article className="card metric"><span>Économie potentielle estimée</span><strong>{savings.toLocaleString("fr-FR",{maximumFractionDigits:2})} {currency}</strong></article></section>
+ <section className="card"><h2>Préavis et renouvellements</h2>{renewals.length===0?<p className="muted empty">Aucun renouvellement dans cette fenêtre de préavis.</p>:<div className="table-wrap"><table><thead><tr><th>Application</th><th>Offre</th><th>Date limite du préavis</th><th>Renouvellement</th><th>Coût / siège</th><th>Sièges</th></tr></thead><tbody>{renewals.map(r=><tr key={r.subscription_id}><td>{r.application_name}</td><td>{r.plan}</td><td>{r.notice_date}</td><td>{r.renewal_date}</td><td>{r.cost_per_seat} {r.currency}</td><td>{r.seats_purchased}</td></tr>)}</tbody></table></div>}</section>
+ <section className="card"><h2>Dépenses par application</h2>{!spend||spend.by_application.length===0?<p className="muted empty">Aucune dépense enregistrée.</p>:<div className="table-wrap"><table><thead><tr><th>Application</th><th>Total</th><th>Devise</th></tr></thead><tbody>{spend.by_application.map((x,i)=><tr key={i}><td>{x.application}</td><td>{x.total}</td><td>{x.currency}</td></tr>)}</tbody></table></div>}
+ <h3>Dépenses par département</h3>{!spend||spend.by_department.length===0?<p className="muted">Aucune ventilation par département.</p>:<div className="table-wrap"><table><thead><tr><th>Département</th><th>Total</th><th>Devise</th></tr></thead><tbody>{spend.by_department.map((x,i)=><tr key={i}><td>{x.department}</td><td>{x.total}</td><td>{x.currency}</td></tr>)}</tbody></table></div>}</section></>}</div>;
+}
