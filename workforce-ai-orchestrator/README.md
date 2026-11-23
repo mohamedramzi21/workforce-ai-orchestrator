@@ -126,7 +126,7 @@ Le modele peut uniquement selectionner une intention parmi les outils de lecture
 
 La migration `0004_assistant_read_audit` rend `workflow_id` et `employee_id` optionnels dans `audit_logs`, afin de tracer les consultations sans workflow. Une lecture ajoute un evenement minimal d'acces avec l'acteur, le type d'outil et la cible quand elle est connue. Elle ne modifie pas les employes, workflows, ressources ou approbations. Appliquer les migrations avant d'utiliser ce chemin : `alembic upgrade head`.
 
-L'acces a `POST /chat`, `GET /employees` et `POST /workflows` exige un role adapte. En developpement, l'application accepte les entetes de demonstration `X-WAO-User` et `X-WAO-Roles`, qui sont forgeables et ne fournissent pas une authentification reelle. Hors developpement, un middleware d'identite doit placer un `Principal` verifie sur la requete ; sans lui, l'API refuse l'acces.
+L'acces a `POST /chat`, `GET /employees`, aux lectures workflows/audits et a `POST /workflows` exige un role adapte. En developpement, l'application accepte les entetes de demonstration `X-WAO-User` et `X-WAO-Roles`, qui sont forgeables et ne fournissent pas une authentification reelle. Hors developpement, un middleware d'identite doit placer un `Principal` verifie sur la requete ; sans lui, l'API refuse l'acces.
 
 ### Migrations Alembic
 
