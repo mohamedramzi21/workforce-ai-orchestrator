@@ -268,6 +268,22 @@ class AIAnalysis(Base):
     workflow: Mapped[Workflow] = relationship(back_populates="ai_analyses")
 
 
+class AssistantMemory(Base):
+    __tablename__ = "assistant_memories"
+    __table_args__ = (
+        UniqueConstraint("user_id", "content", name="uq_assistant_memories_user_content"),
+        Index("ix_assistant_memories_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    user_id: Mapped[str] = mapped_column(String(128))
+    content: Mapped[str] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
 class Subscription(Base):
     __tablename__ = "subscriptions"
     __table_args__ = (Index("ix_subscriptions_renewal", "renewal_date"),)

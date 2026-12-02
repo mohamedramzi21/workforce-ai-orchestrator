@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, Navigate, Route, Routes } from "react-router-dom";
 import { API_BASE, createWorkflow, decideWorkflowApproval, loadHistory, saveHistory, sendChatMessage } from "./api";
-import type { ChatbotDraft, ChatbotReadResult, EventType, WorkflowRequest, WorkflowResult } from "./types";
+import type { ChatbotConversationMessage, ChatbotDraft, ChatbotReadResult, EventType, WorkflowRequest, WorkflowResult } from "./types";
 import ApplicationsPage from "./pages/ApplicationsPage";
 import RenewalsPage from "./pages/RenewalsPage";
 import ShadowItPage from "./pages/ShadowItPage";
@@ -20,6 +20,7 @@ const emptyForm: WorkflowRequest = {
 
 const STATUS_FR: Record<string, string> = {
   NEEDS_APPROVAL: "Approbation requise",
+  PLAN_REJECTED: "Plan rejeté par validation",
   COMPLETED: "Terminé",
   FAILED: "Échec",
 };
@@ -29,7 +30,28 @@ function Badge({ value, kind }: { value: string; kind?: string }) {
   return <span className={`badge ${kind ?? value.toLowerCase()}`}>{STATUS_FR[value] ?? value}</span>;
 }
 
-type ChatMessage = { role: "user" | "assistant"; content: string; readResult?: ChatbotReadResult | null };
+type ChatMessage = { role: "user" | "assistant"; content: string; readResults?: ChatbotReadResult[] };
+
+function ChatReadResultCard({ result }: { result: ChatbotReadResult }) {
+  return (
+    <div className="chat-read-result">
+      <h3>{result.title}</h3>
+      {result.rows.length > 0 ? (
+        <div className="chat-read-table-wrap">
+          <table className="chat-read-table">
+            <thead><tr>{result.columns.map((column) => <th key={column}>{column}</th>)}</tr></thead>
+            <tbody>
+              {result.rows.map((row, rowIndex) => (
+                <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell ?? "—"}</td>)}</tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : <p className="muted">Aucun résultat à afficher.</p>}
+      <small>{result.total} résultat(s)</small>
+    </div>
+  );
+}
 
 const emptyChatDraft: ChatbotDraft = { workflow_intent: false };
 
@@ -79,13 +101,19 @@ function WorkflowPage() {
     setChatMessages((items) => [...items, { role: "user", content: message }]);
     setChatLoading(true);
     try {
-      const response = await sendChatMessage(message, chatDraft);
+      const recentHistory: ChatbotConversationMessage[] = chatMessages
+        .filter((_item, index) => index > 0)
+        .slice(-10)
+        .map(({ role, content }) => ({ role, content }));
+      const response = await sendChatMessage(message, chatDraft, recentHistory);
       setChatDraft(response.draft);
       setChatReady(response.ready_for_confirmation);
       setChatMessages((items) => [...items, {
         role: "assistant",
         content: response.reply,
-        readResult: response.read_result,
+        readResults: response.read_results?.length
+          ? response.read_results
+          : response.read_result ? [response.read_result] : [],
       }]);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -180,24 +208,9 @@ function WorkflowPage() {
               <div className={`chat-message ${message.role}`} key={`${message.role}-${index}`}>
                 <strong>{message.role === "user" ? "Vous" : "Assistant"}</strong>
                 <p>{message.content}</p>
-                {message.readResult && (
-                  <div className="chat-read-result">
-                    <h3>{message.readResult.title}</h3>
-                    {message.readResult.rows.length > 0 ? (
-                      <div className="chat-read-table-wrap">
-                        <table className="chat-read-table">
-                          <thead><tr>{message.readResult.columns.map((column) => <th key={column}>{column}</th>)}</tr></thead>
-                          <tbody>
-                            {message.readResult.rows.map((row, rowIndex) => (
-                              <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell ?? "—"}</td>)}</tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    ) : <p className="muted">Aucun resultat a afficher.</p>}
-                    <small>{message.readResult.total} resultat(s)</small>
-                  </div>
-                )}
+                {message.readResults?.map((result, resultIndex) => (
+                  <ChatReadResultCard key={`${result.title}-${resultIndex}`} result={result} />
+                ))}
               </div>
             ))}
             {chatLoading && <p className="muted" role="status">L'assistant réfléchit…</p>}
@@ -227,7 +240,7 @@ function WorkflowPage() {
               {chatLoading ? "Envoi…" : "Envoyer"}
             </button>
           </form>
-          <p className="chat-privacy">Les messages et le brouillon sont envoyés au modèle DeepSeek configuré pour traiter la demande. Le chat n'est pas enregistré en base. La demande de workflow n'est persistée qu'après confirmation.</p>
+          <p className="chat-privacy">Les 10 derniers messages de la session et le brouillon sont envoyés au modèle DeepSeek. Le chat brut n'est pas enregistré en base. Seules les informations que tu demandes explicitement de retenir sont stockées dans ta mémoire de compte; tu peux demander « Qu'as-tu mémorisé ? » ou « Oublie toutes mes mémoires ». La demande de workflow n'est persistée qu'après confirmation.</p>
         </section>
 
         <section className="card">

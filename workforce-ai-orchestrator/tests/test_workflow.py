@@ -43,6 +43,37 @@ async def test_workflow_simulates_after_approval():
 
 
 @pytest.mark.asyncio
+async def test_invalid_plan_blocks_approval_and_execution():
+    from app.agents.nodes import approval_node, execution_node, plan_validation_node
+
+    state = {
+        "event_type": "ONBOARDING",
+        "discovered_resources": [{
+            "provider": "github",
+            "external_id": "github:test-user",
+            "resource_type": "USER_ACCOUNT",
+        }],
+        "proposed_actions": [{
+            "action": "REVOKE_ACCESS",
+            "provider": "github",
+            "resource_id": "github:test-user",
+            "resource_type": "USER_ACCOUNT",
+            "requires_approval": True,
+        }],
+        "approval_granted": True,
+    }
+
+    validation = await plan_validation_node(state)
+    approval = await approval_node({**state, **validation})
+    execution = await execution_node({**state, **validation})
+
+    assert validation["plan_validated"] is False
+    assert approval["status"] == "PLAN_REJECTED"
+    assert execution["status"] == "EXECUTION_BLOCKED"
+    assert execution["execution_results"] == []
+
+
+@pytest.mark.asyncio
 async def test_advisor_prompt_excludes_direct_identifiers(monkeypatch):
     from app.agents import nodes
     from app.core import llm

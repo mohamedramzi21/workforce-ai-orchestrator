@@ -117,7 +117,40 @@ async def run_assistant_lookup(
         employee_ids: list[UUID] = []
         rows: list[list[str | int | None]]
 
-        if tool == "ACTIVE_EMPLOYEE_COUNT":
+        if tool == "ACTIVE_EMPLOYEES":
+            employees_result = await session.scalars(
+                select(Employee)
+                .where(Employee.employment_status == "ACTIVE")
+                .order_by(Employee.last_name, Employee.first_name, Employee.employee_number)
+                .limit(200)
+            )
+            employees = list(employees_result.all())
+            employee_ids = [employee.id for employee in employees]
+            active_count = await session.scalar(
+                select(func.count())
+                .select_from(Employee)
+                .where(Employee.employment_status == "ACTIVE")
+            )
+            rows = [
+                [
+                    employee.employee_number,
+                    _employee_name(employee),
+                    employee.email,
+                    employee.department,
+                    employee.position,
+                    employee.employment_status,
+                ]
+                for employee in employees
+            ]
+            result = ChatbotReadResult(
+                kind="TABLE",
+                title="Employes actifs",
+                columns=["Matricule", "Nom", "E-mail", "Departement", "Poste", "Statut"],
+                rows=rows,
+                total=int(active_count or 0),
+            )
+
+        elif tool == "ACTIVE_EMPLOYEE_COUNT":
             count = await session.scalar(
                 select(func.count()).select_from(Employee).where(
                     Employee.employment_status == "ACTIVE"

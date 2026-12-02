@@ -52,6 +52,95 @@ async def planning_node(state: WorkflowState) -> dict:
     }
 
 
+def _expected_action(event: str, resource_type: str) -> str | None:
+    if resource_type == "USER_ACCOUNT":
+        return {
+            "ONBOARDING": "PROVISION_ACCESS",
+            "OFFBOARDING": "REVOKE_ACCESS",
+        }.get(event)
+    if resource_type == "SAAS_LICENSE":
+        return {
+            "OFFBOARDING": "RECLAIM_LICENSE",
+            "LICENSE_REVIEW": "REVIEW_LICENSE",
+        }.get(event)
+    return None
+
+
+async def plan_validation_node(state: WorkflowState) -> dict:
+    """Check the deterministic plan against discovered resources and policy before approval."""
+    resources = state.get("discovered_resources", [])
+    actions = state.get("proposed_actions", [])
+    event = state.get("event_type", "")
+    connector_providers = {
+        connector.provider for connector in get_simulated_connectors()
+    }
+    expected: set[tuple[str, str, str, str]] = set()
+    errors: list[str] = []
+
+    for resource in resources:
+        if not isinstance(resource, dict):
+            errors.append("A discovered resource has an invalid shape.")
+            continue
+        provider = resource.get("provider")
+        external_id = resource.get("external_id")
+        resource_type = resource.get("resource_type")
+        if not all(
+            isinstance(value, str) and value
+            for value in (provider, external_id, resource_type)
+        ):
+            errors.append("A discovered resource is missing required identifiers.")
+            continue
+        verb = _expected_action(event, resource_type)
+        if verb is None:
+            errors.append("A resource type is not supported for this workflow event.")
+            continue
+        if resource_type == "USER_ACCOUNT" and provider not in connector_providers:
+            errors.append("An account provider is not supported by the configured executor.")
+            continue
+        expected.add((verb, provider, external_id, resource_type))
+
+    actual: list[tuple[str, str, str, str]] = []
+    for action in actions:
+        if not isinstance(action, dict):
+            errors.append("A proposed action has an invalid shape.")
+            continue
+        verb = action.get("action")
+        provider = action.get("provider")
+        resource_id = action.get("resource_id")
+        resource_type = action.get("resource_type")
+        if not all(
+            isinstance(value, str) and value
+            for value in (verb, provider, resource_id, resource_type)
+        ):
+            errors.append("A proposed action is missing required identifiers.")
+            continue
+        if action.get("requires_approval") is not True:
+            errors.append("Every proposed action must require human approval.")
+        actual.append((verb, provider, resource_id, resource_type))
+
+    if len(expected) != len(resources):
+        errors.append("The discovered resource set contains duplicate or unsupported entries.")
+    if len(actual) != len(set(actual)):
+        errors.append("The plan contains duplicate actions.")
+    if set(actual) != expected or len(actual) != len(expected):
+        errors.append("The plan does not match the discovered resources and workflow policy.")
+
+    if errors:
+        return {
+            "plan_validated": False,
+            "plan_validation_errors": errors,
+            "status": "PLAN_REJECTED",
+            "messages": [
+                "Plan validation rejected the proposed actions; approval and execution are blocked."
+            ],
+        }
+    return {
+        "plan_validated": True,
+        "plan_validation_errors": [],
+        "messages": ["Plan validation passed; human approval is still required."],
+    }
+
+
 async def risk_node(state: WorkflowState) -> dict:
     resources = state.get("discovered_resources", [])
     findings = []
@@ -71,6 +160,11 @@ async def risk_node(state: WorkflowState) -> dict:
 
 
 async def approval_node(state: WorkflowState) -> dict:
+    if state.get("plan_validated") is not True:
+        return {
+            "status": "PLAN_REJECTED",
+            "messages": ["Approval is blocked because the plan did not pass validation."],
+        }
     required = settings.require_approval or any(
         action.get("requires_approval")
         for action in state.get("proposed_actions", [])
@@ -87,6 +181,12 @@ async def approval_node(state: WorkflowState) -> dict:
 
 
 async def execution_node(state: WorkflowState) -> dict:
+    if state.get("plan_validated") is not True or not state.get("approval_granted", False):
+        return {
+            "execution_results": [],
+            "status": "EXECUTION_BLOCKED",
+            "messages": ["Execution was blocked because validation or human approval is missing."],
+        }
     results = []
     connectors = {connector.provider: connector for connector in get_simulated_connectors()}
     for action in state.get("proposed_actions", []):
@@ -114,7 +214,9 @@ async def execution_node(state: WorkflowState) -> dict:
 
 async def verification_node(state: WorkflowState) -> dict:
     results = state.get("execution_results", [])
-    verified = all(result.get("status") == "SIMULATED" for result in results)
+    verified = state.get("status") != "EXECUTION_BLOCKED" and all(
+        result.get("status") == "SIMULATED" for result in results
+    )
     return {
         "status": "SIMULATION_VERIFIED" if verified else "VERIFICATION_FAILED",
         "messages": [
@@ -124,12 +226,18 @@ async def verification_node(state: WorkflowState) -> dict:
 
 
 async def audit_node(state: WorkflowState) -> dict:
+    status = state.get("status", "UNKNOWN")
     event = {
         "id": str(uuid4()),
         "workflow_id": state["workflow_id"],
         "employee_id": state["employee_id"],
         "event_type": state["event_type"],
-        "status": state.get("status", "UNKNOWN"),
+        "status": status,
+        "action": (
+            "WORKFLOW_PLAN_REJECTED"
+            if status == "PLAN_REJECTED"
+            else "WORKFLOW_COMPLETED"
+        ),
         "execution_mode": "simulation",
     }
     return {

@@ -18,8 +18,9 @@ from app.core import auth
 from app.core.auth import Principal
 from app.core.config import settings
 from app.core.observability import configure_langsmith_tracing
+from app.db import assistant_memory_repository
 from app.db import assistant_read_repository
-from app.db.models import Approval, AuditLog, Base, Employee, Resource, Workflow
+from app.db.models import AssistantMemory, Approval, AuditLog, Base, Employee, Resource, Workflow
 
 
 @pytest.fixture
@@ -83,6 +84,7 @@ async def assistant_app(tmp_path, monkeypatch):
         ])
 
     monkeypatch.setattr(assistant_read_repository, "SessionLocal", factory)
+    monkeypatch.setattr(assistant_memory_repository, "SessionLocal", factory)
     monkeypatch.setattr(settings, "environment", "development")
     app = FastAPI()
     app.include_router(router)
@@ -114,11 +116,16 @@ def post_chat(
     message: str,
     headers: dict[str, str] | None = None,
     draft: dict | None = None,
+    history: list[dict] | None = None,
 ):
     with TestClient(app) as client:
         return client.post(
             "/chat",
-            json={"message": message, "draft": draft or {"workflow_intent": False}},
+            json={
+                "message": message,
+                "draft": draft or {"workflow_intent": False},
+                "history": history or [],
+            },
             headers=headers or {},
         )
 
@@ -217,6 +224,21 @@ async def test_assistant_reads_workflows_and_only_supported_account_resources(
     assert resources.status_code == 200
     providers = {row[0] for row in resources.json()["read_result"]["rows"]}
     assert providers == {"github", "google_workspace", "slack"}
+
+
+@pytest.mark.asyncio
+async def test_assistant_lists_active_employees_only(assistant_app, monkeypatch):
+    app, _factory, _ramzi = assistant_app
+    install_lookup_model(monkeypatch, "ACTIVE_EMPLOYEES")
+
+    response = post_chat(app, "Donne-moi la liste de tous les employes actifs.")
+
+    assert response.status_code == 200, response.text
+    result = response.json()["read_result"]
+    assert result["title"] == "Employes actifs"
+    assert result["total"] == 2
+    assert len(result["rows"]) == 2
+    assert all(row[-1] == "ACTIVE" for row in result["rows"])
 
 
 @pytest.mark.asyncio
@@ -332,6 +354,117 @@ async def test_chat_requires_identity_and_audit_tool_checks_role_before_database
     assert forbidden_workflow.status_code == 403
     async with factory() as session:
         assert await session.scalar(select(func.count()).select_from(AuditLog)) == 0
+
+
+@pytest.mark.asyncio
+async def test_react_performs_multiple_authorized_reads_for_one_question(
+    assistant_app, monkeypatch
+):
+    app, factory, ramzi = assistant_app
+    extraction = {
+        "intent": "LOOKUP",
+        "reply": "Je consulte la fiche.",
+        "lookup": {
+            "tool": "EMPLOYEE_PROFILE",
+            "employee_number": ramzi.employee_number,
+        },
+    }
+    next_action = {
+        "decision": "LOOKUP",
+        "lookup": {
+            "tool": "EMPLOYEE_WORKFLOWS",
+            "employee_number": ramzi.employee_number,
+        },
+    }
+
+    def respond(prompt):
+        rendered = prompt.to_string()
+        if "Nouveau message utilisateur" in rendered:
+            return AIMessage(content=json.dumps(extraction))
+        if "Consultations deja executees" in rendered:
+            return AIMessage(content=json.dumps(next_action))
+        return AIMessage(content="Voici la fiche et les workflows autorises.")
+
+    monkeypatch.setattr(chatbot, "get_chat_model", lambda: RunnableLambda(respond))
+    response = post_chat(
+        app,
+        f"Donne-moi la fiche et les workflows de {ramzi.employee_number}.",
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert len(body["read_results"]) == 2
+    assert body["read_result"]["title"].startswith("Workflows de")
+    assert body["read_results"][0]["title"].startswith("Fiche de")
+    async with factory() as session:
+        audits = list((await session.scalars(select(AuditLog))).all())
+    assert len(audits) == 2
+
+
+@pytest.mark.asyncio
+async def test_chat_uses_recent_history_for_followup_lookup(assistant_app, monkeypatch):
+    app, _factory, ramzi = assistant_app
+    extraction = {
+        "intent": "LOOKUP",
+        "reply": "Je consulte ses workflows.",
+        "lookup": {
+            "tool": "EMPLOYEE_WORKFLOWS",
+            "employee_number": ramzi.employee_number,
+        },
+    }
+
+    def respond(prompt):
+        rendered = prompt.to_string()
+        if "Nouveau message utilisateur" in rendered:
+            assert ramzi.employee_number in rendered
+            return AIMessage(content=json.dumps(extraction))
+        return AIMessage(content="Voici les workflows trouves.")
+
+    monkeypatch.setattr(chatbot, "get_chat_model", lambda: RunnableLambda(respond))
+    response = post_chat(
+        app,
+        "Et ses workflows ?",
+        history=[{"role": "user", "content": f"Donne-moi la fiche de {ramzi.employee_number}."}],
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["read_result"]["title"].startswith("Workflows de")
+
+
+@pytest.mark.asyncio
+async def test_user_can_save_list_and_clear_explicit_long_term_memory(assistant_app):
+    app, factory, _ramzi = assistant_app
+    saved = post_chat(app, "Retiens que je préfère des réponses courtes.")
+    assert saved.status_code == 200
+    assert "Je retiens" in saved.json()["reply"]
+
+    listed = post_chat(app, "Qu'as-tu mémorisé ?")
+    assert listed.status_code == 200
+    assert "réponses courtes" in listed.json()["reply"]
+    async with factory() as session:
+        memories = list((await session.scalars(select(AssistantMemory))).all())
+    assert len(memories) == 1
+    assert memories[0].user_id == "hr.reader"
+
+    forgotten = post_chat(app, "Oublie toutes mes mémoires.")
+    assert forgotten.status_code == 200
+    assert "effacé 1" in forgotten.json()["reply"]
+    async with factory() as session:
+        assert await session.scalar(select(func.count()).select_from(AssistantMemory)) == 0
+
+
+@pytest.mark.asyncio
+async def test_long_term_memory_rejects_employee_identifiers(assistant_app):
+    app, factory, _ramzi = assistant_app
+    response = post_chat(
+        app,
+        "Retiens que l'email de Ramzi est ramzi@example.invalid.",
+    )
+
+    assert response.status_code == 200
+    assert "ne stocke pas de données personnelles RH" in response.json()["reply"]
+    async with factory() as session:
+        assert await session.scalar(select(func.count()).select_from(AssistantMemory)) == 0
 
 
 def test_langsmith_payload_masking_cannot_be_disabled(monkeypatch):

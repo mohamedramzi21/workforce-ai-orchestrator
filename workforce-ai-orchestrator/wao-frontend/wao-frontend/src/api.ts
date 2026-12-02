@@ -1,4 +1,4 @@
-import type { ApprovalDecisionResponse, Application, ApplicationDetail, ChatbotDraft, ChatbotTurnResponse, Renewal, ScanResponse, ShadowFinding, SpendSummary, WorkflowRequest, WorkflowResult, UnusedLicense, ReviewWorkflowSummary } from "./types";
+import type { ApprovalDecisionResponse, Application, ApplicationDetail, ChatbotConversationMessage, ChatbotDraft, ChatbotTurnResponse, Renewal, ScanResponse, ShadowFinding, SpendSummary, WorkflowRequest, WorkflowResult, UnusedLicense, ReviewWorkflowSummary } from "./types";
 export const API_BASE = (import.meta.env.VITE_API_BASE ?? "/api").replace(/\/$/, "");
 const devRoleHeaders: Record<string, string> = import.meta.env.DEV ? { "X-WAO-User": "demo.operator", "X-WAO-Roles": "IT,SECURITY,FINANCE,HR" } : {};
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -12,7 +12,7 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 function json(method: string, body?: unknown): RequestInit { return { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }; }
 export function createWorkflow(request: WorkflowRequest): Promise<WorkflowResult> { return apiRequest("/workflows", json("POST", request)); }
-export function sendChatMessage(message: string, draft: ChatbotDraft): Promise<ChatbotTurnResponse> { return apiRequest("/chat", json("POST", { message, draft })); }
+export function sendChatMessage(message: string, draft: ChatbotDraft, history: ChatbotConversationMessage[] = []): Promise<ChatbotTurnResponse> { return apiRequest("/chat", json("POST", { message, draft, history })); }
 export function decideWorkflowApproval(id: string, decision: "APPROVE" | "REJECT"): Promise<ApprovalDecisionResponse> { return apiRequest("/approvals/" + id + "/decision", json("POST", { decision })); }
 export function fetchApplications(filters: { category?: string; sanctionStatus?: string } = {}): Promise<Application[]> {
   const query = new URLSearchParams(); if (filters.category) query.set("category", filters.category); if (filters.sanctionStatus) query.set("sanction_status", filters.sanctionStatus);

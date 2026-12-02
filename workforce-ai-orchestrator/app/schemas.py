@@ -180,9 +180,15 @@ class ChatbotDraft(BaseModel):
     approver_id: str | None = Field(default=None, max_length=128)
 
 
+class ChatbotConversationMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=2000)
+
+
 class ChatbotTurnRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     draft: ChatbotDraft = Field(default_factory=ChatbotDraft)
+    history: list[ChatbotConversationMessage] = Field(default_factory=list, max_length=10)
 
 
 class ChatbotReadResult(BaseModel):
@@ -202,6 +208,7 @@ class ChatbotTurnResponse(BaseModel):
     missing_fields: list[str] = Field(default_factory=list)
     ready_for_confirmation: bool = False
     read_result: "ChatbotReadResult | None" = None
+    read_results: list[ChatbotReadResult] = Field(default_factory=list)
 
 
 class ChatbotLookupCommand(BaseModel):
@@ -210,6 +217,7 @@ class ChatbotLookupCommand(BaseModel):
     tool: Literal[
         "EMPLOYEE_PROFILE",
         "ACTIVE_EMPLOYEE_COUNT",
+        "ACTIVE_EMPLOYEES",
         "EMPLOYEES_BY_DEPARTMENT",
         "EMPLOYEE_WORKFLOWS",
         "EMPLOYEE_RESOURCES",

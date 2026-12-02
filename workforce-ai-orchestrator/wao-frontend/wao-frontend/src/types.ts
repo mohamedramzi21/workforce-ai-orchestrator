@@ -7,8 +7,9 @@ export interface Resource { provider: string; external_id: string; resource_type
 export interface ProposedAction { action: string; provider: string; resource_id: string; resource_type: string; requires_approval: boolean; }
 export interface AuditEvent { id: string; workflow_id: string; employee_id: string; event_type: EventType; status: string; execution_mode: string; }
 export interface ChatbotDraft { workflow_intent: boolean; employee_id?: string | null; email?: string | null; full_name?: string | null; event_type?: EventType | null; effective_at?: string | null; department?: string | null; job_title?: string | null; approver_id?: string | null; }
+export interface ChatbotConversationMessage { role: "user" | "assistant"; content: string; }
 export interface ChatbotReadResult { kind: "SUMMARY" | "TABLE" | "AMBIGUOUS" | "NOT_FOUND"; title: string; columns: string[]; rows: (string | number | null)[][]; total: number; }
-export interface ChatbotTurnResponse { intent: "QUESTION" | "WORKFLOW" | "LOOKUP"; reply: string; draft: ChatbotDraft; missing_fields: string[]; ready_for_confirmation: boolean; read_result?: ChatbotReadResult | null; }
+export interface ChatbotTurnResponse { intent: "QUESTION" | "WORKFLOW" | "LOOKUP"; reply: string; draft: ChatbotDraft; missing_fields: string[]; ready_for_confirmation: boolean; read_result?: ChatbotReadResult | null; read_results?: ChatbotReadResult[]; }
 export type SanctionStatus = "SANCTIONED" | "UNSANCTIONED" | "IN_REVIEW";
 export interface Application { id: string; name: string; provider: string; category: string; publisher: string | null; sanction_status: SanctionStatus; owner: string | null; created_at: string; }
 export interface Subscription { id: string; application_id: string; plan: string; cost_per_seat: string | number; currency: string; billing_cycle: string; renewal_date: string; seats_purchased: number; notice_days: number; status: string; created_at: string; }
